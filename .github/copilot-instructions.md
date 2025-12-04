@@ -16,6 +16,30 @@ This is a **Rust-based TUI (Terminal User Interface) application** built with Ra
 2. **State Machine**: `UIState` tracks current screen and navigation
 3. **Modular UI**: Each screen (MainMenu, ShoppingCart, etc.) has separate draw functions
 4. **Type Safety**: Strong typing with `MarketNiche` enum to ensure configuration consistency
+5. **Security First**: `SecureString` wrapper with `zeroize` for sensitive credential handling
+
+## Security Considerations
+
+### Credential Handling
+Passwords and passphrases **are never persisted** to disk or logs (in-memory only, runtime-prompted):
+- **In-Memory Only**: Credentials are prompted at runtime and never stored in configuration files or environment variables.
+- **SecureString**: Wraps sensitive data, automatically zeroizes memory on drop
+- **AuthMethod enum**: Type-safe authentication (PrivateKey or Password)
+- **#[serde(skip)]**: Prevents serialization of passwords/passphrases
+- **Debug redaction**: All sensitive fields show `<redacted>` in logs
+
+Example:
+```rust
+pub enum AuthMethod {
+    PrivateKey {
+        key_path: String,                    // ✅ Persisted (safe)
+        passphrase: Option<SecureString>,    // ❌ Not persisted (secure)
+    },
+    Password(SecureString),                  // ❌ Not persisted (secure)
+}
+```
+
+See `SECURITY.md` for complete credential handling details.
 
 ## Developer Workflows
 
@@ -60,22 +84,66 @@ cargo check
 4. Add keyboard shortcut in event handler
 
 ### SSH Connection Management
-- Connections stored in `UIState::connections` (currently hardcoded for demo)
-- `SSHManager` provides async connection pooling
-- Actual SSH execution stubbed in `SSHClient::execute_command()` - implement real ssh2 calls there
+- **Connections stored** in `SSHManager` using HashMap with stable `ClientId` keys
+- **Stable IDs**: Client IDs never change even when other clients disconnect (solves index invalidation)
+- **Disconnect safety**: Uses HashMap::remove to explicit drop clients, no silent failures
+- **Explicit cleanup**: `SSHClient::close()` called during disconnect with error reporting
+- `SSHManager::connect()` returns `(ClientId, SSHClient)` tuple
+- `SSHManager::list_connections()` returns `Vec<(ClientId, SSHClient)>` for safe indexing
+- `SSHManager::disconnect(client_id)` returns error if ID not found (no silent failures)
+- **NOT index-based**: Old Vec-based approach removed due to index invalidation when removing elements
 
 ## Dependencies Worth Knowing
-- **ratatui**: TUI framework with crossterm backend
-- **tokio**: Async runtime for non-blocking I/O
-- **ssh2/russh**: SSH protocol libraries (imported but minimally used—extend for real connections)
-- **serde_json**: Market niche configuration serialization
-- **uuid**: Unique IDs for connections and shopping carts
-- **chrono**: Timestamp management for connections
+- **ratatui** (0.28) - TUI framework with crossterm backend
+- **tokio** (1.0) - Async runtime for non-blocking I/O
+- **ssh2** (0.9) - SSH client library (low-level C bindings via libssh2) for establishing connections and executing remote commands
+  - ⚠️ **Requires libssh2 development headers** to compile:
+    - **Linux (Debian/Ubuntu)**: `sudo apt-get install libssh2-1-dev`
+    - **Linux (Fedora/RHEL)**: `sudo dnf install libssh2-devel`
+    - **macOS**: `brew install libssh2`
+    - **Windows**: Install via vcpkg: `vcpkg install libssh2:x64-windows`
+- **serde_json** (1.0) - Market niche configuration serialization
+- **uuid** (1.0) - Unique IDs for connections and shopping carts
+- **chrono** (0.4) - Timestamp management for connections
+- **zeroize** (1.7) - Secure memory overwriting for sensitive data (passwords, passphrases). Used in `SecureString` (`src/models/mod.rs`) for credential handling; see `SECURITY.md` for patterns.
+- **rust_decimal** (1.34) - Precise decimal arithmetic for monetary calculations. Use instead of `f64` for all financial/money fields (prices, totals, discounts) to avoid floating-point rounding errors. See `ShoppingCart` and `CartItem` in `src/models/mod.rs`.
 
 ## Next Steps to Complete
-1. Implement real SSH connections in `SSHClient::execute_command()` using ssh2
-2. Add persistence layer (save/load configurations from JSON/config file)
-3. Implement cart item add/remove (keyboard shortcuts 'a'/'r' ready but logic needed)
-4. Add terminal capture for SSH output streaming
-5. Extend UI with scrollable lists and multi-line text areas
-6. Add configuration file support for market niche defaults
+1. **Implement real SSH connections** in `SSHClient::execute_command()` using ssh2 with `tokio::task::spawn_blocking()`
+   - Status: Skeleton in place, needs libssh2 integration
+   - Priority: HIGH (core feature)
+   - ⚠️ **Implementation Warning**: libssh2 calls run inside `tokio::task::spawn_blocking()` are blocking and can starve the async runtime if not handled carefully:
+     - **Set per-operation timeouts** on SSH operations (connect, auth, exec) to prevent indefinite blocking
+     - **Handle errors explicitly**: libssh2 errors must be caught and converted to application errors (do not panic or unwrap)
+     - **Use bounded channels** for streaming output to prevent unbounded memory growth
+     - **Consider connection pooling** with idle timeouts to avoid resource leaks
+
+2. **Add persistent configuration layer** with encrypted credential storage
+   - Status: Not started
+   - Requirements: Save/load SSH connections from JSON config file
+   - Security: Never persist passwords/passphrases; prompt at runtime only
+   - Priority: HIGH
+   - **Encryption Requirements**:
+     - **Use a vetted AEAD cipher**: AES-256-GCM or ChaCha20-Poly1305 (via `aes-gcm` or `chacha20poly1305` crates)
+     - **Derive encryption keys via KDF**: Use Argon2id (recommended) or PBKDF2 with appropriate parameters:
+       - Argon2id: memory ≥64MB, iterations ≥3, parallelism ≥1
+       - PBKDF2: iterations ≥100,000 with SHA-256
+       - Always use cryptographically random salt (32 bytes minimum)
+     - **Encrypt entire config file** at rest (not field-level encryption); the JSON is serialized, then encrypted as a single blob
+     - **NEVER persist passwords or passphrases**: Prompt at runtime using `rpassword` or use OS-provided secure stores (macOS Keychain, Windows Credential Manager, Linux Secret Service)
+   - See `SECURITY.md` → "Future Enhancements" for `SecureString`/`AuthMethod` handling patterns
+
+3. **Implement cart item add/remove logic** with interactive prompts
+   - Status: UI hooks ready, keyboard shortcuts 'a'/'r' ready
+   - Needs: Event handler integration in `run_app`
+   - Priority: MEDIUM
+
+4. **Terminal output streaming** from SSH sessions
+   - Status: Not started
+   - Needs: Tokio channels for multiplexing UI + SSH I/O
+   - Priority: MEDIUM
+
+5. **Integration tests** for SSHManager HashMap-based connection tracking
+   - Status: Not started
+   - Requirements: Verify stable IDs across disconnect operations, error handling
+   - Priority: MEDIUM

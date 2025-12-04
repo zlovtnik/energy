@@ -1,6 +1,6 @@
 use ratatui::{
     prelude::*,
-    widgets::{Block, Borders, List, ListItem, Paragraph},
+    widgets::{Block, Borders, List, ListItem, ListState, Paragraph},
 };
 
 use crate::models::MarketNiche;
@@ -36,19 +36,36 @@ impl UIState {
     }
 
     pub fn next_item(&mut self) {
-        self.selected_index = (self.selected_index + 1) % self.connections.len();
+        let item_count = self.get_item_count();
+        if item_count > 0 {
+            self.selected_index = (self.selected_index + 1) % item_count;
+        }
     }
 
     pub fn prev_item(&mut self) {
-        if self.selected_index == 0 {
-            self.selected_index = self.connections.len() - 1;
-        } else {
-            self.selected_index -= 1;
+        let item_count = self.get_item_count();
+        if item_count > 0 {
+            if self.selected_index == 0 {
+                self.selected_index = item_count - 1;
+            } else {
+                self.selected_index -= 1;
+            }
+        }
+    }
+
+    /// Get the item count for the current screen
+    fn get_item_count(&self) -> usize {
+        match self.current_screen {
+            Screen::MainMenu => 5, // Connection Manager, Shopping Cart, Terminal, Settings, Exit
+            Screen::ConnectionManager => self.connections.len(),
+            Screen::ShoppingCart => 1, // Placeholder (not a list)
+            Screen::Terminal => 1,     // Placeholder (not a list)
+            Screen::Settings => 1,     // Placeholder (not a list)
         }
     }
 }
 
-pub fn draw_main_menu(f: &mut Frame, area: Rect) {
+pub fn draw_main_menu(f: &mut Frame, area: Rect, state: &UIState) {
     let items = vec![
         ListItem::new("Connection Manager"),
         ListItem::new("Shopping Cart"),
@@ -62,7 +79,9 @@ pub fn draw_main_menu(f: &mut Frame, area: Rect) {
         .style(Style::default().fg(Color::White))
         .highlight_style(Style::default().fg(Color::Yellow).bold());
 
-    f.render_widget(list, area);
+    let mut list_state = ListState::default();
+    list_state.select(Some(state.selected_index));
+    f.render_stateful_widget(list, area, &mut list_state);
 }
 
 pub fn draw_connection_manager(f: &mut Frame, area: Rect, state: &UIState) {
@@ -81,14 +100,16 @@ pub fn draw_connection_manager(f: &mut Frame, area: Rect, state: &UIState) {
         .style(Style::default().fg(Color::White))
         .highlight_style(Style::default().fg(Color::Green).bold());
 
-    f.render_widget(list, area);
+    let mut list_state = ListState::default();
+    list_state.select(Some(state.selected_index));
+    f.render_stateful_widget(list, area, &mut list_state);
 }
 
-pub fn draw_shopping_cart(f: &mut Frame, area: Rect) {
+pub fn draw_shopping_cart(f: &mut Frame, area: Rect, state: &UIState) {
     let text = vec![
         Line::from("Shopping Cart"),
         Line::from(""),
-        Line::from("Market Niche: Retail"),
+        Line::from(format!("Market Niche: {}", state.market_niche)),
         Line::from("Items: 0"),
         Line::from("Total: $0.00"),
         Line::from(""),
@@ -104,7 +125,7 @@ pub fn draw_shopping_cart(f: &mut Frame, area: Rect) {
 }
 
 pub fn draw_footer(f: &mut Frame, area: Rect) {
-    let footer = Paragraph::new("Use ↑↓ to navigate | Enter to select | q to quit")
+    let footer = Paragraph::new("↑↓ navigate | Enter select | Backspace back | q quit")
         .style(Style::default().fg(Color::DarkGray))
         .alignment(Alignment::Center);
 

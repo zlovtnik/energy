@@ -1,6 +1,7 @@
 use crate::models::{MarketNiche, ShoppingCart, CartItem};
 use serde_json::json;
 use uuid::Uuid;
+use rust_decimal::Decimal;
 
 pub struct MarketManager {
     active_niche: MarketNiche,
@@ -20,7 +21,7 @@ impl MarketManager {
             id: Uuid::new_v4(),
             market_niche: self.active_niche,
             items: Vec::new(),
-            total: 0.0,
+            total: Decimal::ZERO,
         }
     }
 
@@ -31,7 +32,7 @@ impl MarketManager {
         product_id: String,
         name: String,
         quantity: u32,
-        price: f64,
+        price: Decimal,
     ) {
         let item = CartItem {
             product_id,
@@ -51,11 +52,7 @@ impl MarketManager {
     }
 
     fn recalculate_total(&self, cart: &mut ShoppingCart) {
-        cart.total = cart
-            .items
-            .iter()
-            .map(|item| item.price * item.quantity as f64)
-            .sum();
+        cart.total = cart.calculate_total();
     }
 
     #[allow(dead_code)]
